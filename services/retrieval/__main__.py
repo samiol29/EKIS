@@ -1,0 +1,50 @@
+"""python -m services.retrieval build | check | search "query" | chunks <doc id> | remove <doc id>"""
+import argparse
+import sys
+
+from .index import IndexMismatchError
+from .pipeline import SearchService
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m services.retrieval")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("build", help="rebuild the index from documents.json")
+    sub.add_parser("check", help="verify the index matches documents.json")
+    search = sub.add_parser("search")
+    search.add_argument("query")
+    search.add_argument("--top-k", type=int, default=5)
+    chunks = sub.add_parser("chunks", help="show the chunks of one document")
+    chunks.add_argument("doc", help="start of a document ID")
+    chunks.add_argument("--limit", type=int, default=3)
+    remove = sub.add_parser("remove", help="delete a document and its chunks")
+    remove.add_argument("doc_id")
+    args = parser.parse_args(argv)
+    service = SearchService()
+    try:
+        if args.command == "build":
+            service.rebuild()
+        else:
+            service.load()
+    except IndexMismatchError as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        return 1
+    if args.command in ("build", "check"):
+        print("OK: {documents} documents, {chunks} chunks, {vectors} vectors".format(**service.status()))
+    elif args.command == "search":
+        for r in service.search(args.query, args.top_k):
+            print(f"{r.rank}. {r.score:8.3f}  {r.chunk_id[:8]}:{r.chunk_id.split(':')[-1]}  {r.metadata['filename']}")
+            print("     " + " ".join(r.text.split())[:100])
+    elif args.command == "chunks":
+        found = [c for c in service._index.chunks if c.doc_id.startswith(args.doc)]
+        print(f"{len(found)} chunks")
+        for c in found[: args.limit]:
+            tokens = service.embedder.count_tokens(c.embed_text)
+            print(f"--- #{c.position} tokens={tokens} chars {c.start}-{c.end} section={c.section!r}\n{c.text}")
+    elif args.command == "remove":
+        print("removed" if service.remove_document(args.doc_id) else "no such document")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

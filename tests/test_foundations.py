@@ -119,7 +119,7 @@ def test_top_k_does_not_change_the_ranking(tmp_path):
 
 def test_pool_and_depth_limit_the_candidates(tmp_path):
     service = many(tmp_path, candidate_pool=12, rerank_depth=5)
-    results = service.search("software release", top_k=30)
+    results = service.search("software release", top_k=30, method="vector")
     assert len(results) == 12
     assert [r.scores["rerank"] is not None for r in results] == [True] * 5 + [False] * 7
 

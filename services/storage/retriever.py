@@ -45,7 +45,7 @@ def search_query(query, k=5):
             "filename": r.metadata.get("filename"),
             "text": r.text,
         }
-        for r in get_service().search(query, top_k=k, use_rerank=False)
+        for r in get_service().search(query, top_k=k, use_rerank=False, method="vector")
     ]
 
 

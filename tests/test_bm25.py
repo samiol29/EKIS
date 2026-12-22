@@ -114,7 +114,8 @@ def test_bm25_results_carry_their_score(tmp_path):
     service = SearchService(make_settings(tmp_path))
     service.rebuild()
     top = service.search("data residency records", method="bm25", use_rerank=False)[0]
-    assert top.doc_id == "privacy" and top.score == top.scores["bm25"] > 0 and top.scores["vector"] is None
+    assert top.doc_id == "privacy" and top.scores["bm25"] > 0 and top.scores["vector"] is None
+    assert top.score == top.scores["fusion"] == pytest.approx(1 / 61)
 
 
 def test_changed_bm25_settings_need_a_rebuild(tmp_path):

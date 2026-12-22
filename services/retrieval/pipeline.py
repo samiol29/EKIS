@@ -11,6 +11,7 @@ from . import documents as docs
 from . import hyde, rewrite
 from .config import Settings
 from .embeddings import Embedder
+from .fusion import reciprocal_rank_fusion
 from .index import Index, IndexMismatchError, build_index, load_index, save_index
 from .llm import LLM, LLMError
 
@@ -183,33 +184,45 @@ class SearchService:
         return hits[: self.settings.candidate_pool]
 
     def search(self, query: str, top_k: int = 10, filters: dict | None = None, use_rerank: bool = True,
-               method: str = "vector") -> list[Result]:
+               method: str | None = None) -> list[Result]:
         return self.search_with_steps(query, top_k, filters, use_rerank, method)[0]
 
     def search_with_steps(self, query: str, top_k: int = 10, filters: dict | None = None, use_rerank: bool = True,
-                          method: str = "vector") -> tuple[list[Result], dict]:
-        """`method` picks one search. Fusing the two is Stage 6 of docs/DESIGN.md."""
-        if method not in ("vector", "bm25"):
-            raise ValueError("method must be 'vector' or 'bm25'")
+                          method: str | None = None) -> tuple[list[Result], dict]:
+        """
+        `method` is "vector", "bm25" or "hybrid". None uses the searches switched on in the settings.
+        The results of the searches are fused, then the top of the list is re-ranked.
+        """
+        if method not in (None, "vector", "bm25", "hybrid"):
+            raise ValueError("method must be 'vector', 'bm25' or 'hybrid'")
+        settings = self.settings
+        use_vector = method in ("vector", "hybrid") or (method is None and settings.vector)
+        use_bm25 = method in ("bm25", "hybrid") or (method is None and settings.bm25)
         steps = {"rewrite": "off", "hyde": "off", "rewritten_query": None, "passages": []}
         if not (query or "").strip():
             return [], steps
         vector = None
-        if method == "vector":
+        if use_vector:
             vector, steps = self.query_vector(query)  # outside the lock: an LLM call can take seconds
         with self._lock:
             self.refresh()
-            find = self._vector_candidates if method == "vector" else self._bm25_candidates
             chunks = self._index.chunks
-            empty = {"vector": None, "bm25": None, "rerank": None}
-            source = vector if method == "vector" else query
-            ranked = [(row, s, {**empty, method: s}) for row, s in find(source, filters)]
-            if use_rerank and self.settings.rerank and ranked:
-                head = ranked[: self.settings.rerank_depth]
+            found = {}
+            if use_vector:
+                found["vector"] = self._vector_candidates(vector, filters)
+            if use_bm25:
+                found["bm25"] = self._bm25_candidates(query, filters)
+            raw = {name: dict(hits) for name, hits in found.items()}
+            fused = reciprocal_rank_fusion([[row for row, _ in hits] for hits in found.values()],
+                                           settings.rrf_k, tie_key=lambda row: chunks[row].chunk_id)
+            ranked = [(row, score, {"vector": raw.get("vector", {}).get(row), "bm25": raw.get("bm25", {}).get(row),
+                                    "fusion": score, "rerank": None}) for row, score in fused]
+            if use_rerank and settings.rerank and ranked:
+                head = ranked[: settings.rerank_depth]
                 scores = self.reranker.scores(query, [chunks[row].embed_text for row, _, _ in head])
                 head = [(row, s, {**parts, "rerank": s}) for (row, _, parts), s in zip(head, scores)]
                 head.sort(key=lambda h: (-h[1], chunks[h[0]].chunk_id))
-                ranked = head + ranked[self.settings.rerank_depth:]
+                ranked = head + ranked[settings.rerank_depth:]
 
             results, per_doc = [], {}
             for row, score, parts in ranked:

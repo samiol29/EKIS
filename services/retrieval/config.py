@@ -41,6 +41,10 @@ class Settings:
 
     chunk_breakpoint_window: int = field(default_factory=lambda: _int("EKIS_CHUNK_BREAKPOINT_WINDOW", 3))
 
+    vector: bool = field(default_factory=lambda: _flag("EKIS_VECTOR", True))
+    bm25: bool = field(default_factory=lambda: _flag("EKIS_BM25", True))
+    rrf_k: int = field(default_factory=lambda: _int("EKIS_RRF_K", 60))
+
     bm25_k1: float = field(default_factory=lambda: _float("EKIS_BM25_K1", 1.2))
     bm25_b: float = field(default_factory=lambda: _float("EKIS_BM25_B", 0.75))
 
@@ -64,9 +68,11 @@ class Settings:
 
     def __post_init__(self):
         for name in ("candidate_pool", "rerank_depth", "max_chunks_per_doc", "chunk_breakpoint_window",
-                     "hyde_passages"):
+                     "hyde_passages", "rrf_k"):
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be at least 1")
+        if not (self.vector or self.bm25):
+            raise ValueError("EKIS_VECTOR and EKIS_BM25 cannot both be off")
         if self.hyde_passages > 1 and self.hyde_temperature <= 0:
             raise ValueError("more than one HyDE passage needs EKIS_HYDE_TEMPERATURE above 0")
         if self.llm_timeout <= 0:

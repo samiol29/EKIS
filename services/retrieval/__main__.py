@@ -14,7 +14,8 @@ def main(argv=None) -> int:
     search = sub.add_parser("search")
     search.add_argument("query")
     search.add_argument("--top-k", type=int, default=5)
-    search.add_argument("--method", choices=["vector", "bm25"], default="vector")
+    search.add_argument("--method", choices=["vector", "bm25", "hybrid"], default=None,
+                        help="default: the searches switched on in the settings")
     search.add_argument("--hyde", action="store_true", help="write a passage with the LLM and search near it")
     chunks = sub.add_parser("chunks", help="show the chunks of one document")
     chunks.add_argument("doc", help="start of a document ID")

@@ -25,7 +25,11 @@ class DocumentStore:
         # Ensure parent dir exists
         self.store_path.parent.mkdir(parents=True, exist_ok=True)
 
-        # Load or create doc store
+        self.documents = {}
+        self.reload()
+
+    def reload(self) -> None:
+        """Re-read the file: other parts of EKIS write to it too."""
         if self.store_path.exists():
             try:
                 with open(self.store_path, "r", encoding="utf-8") as f:
@@ -56,6 +60,7 @@ class DocumentStore:
             json.dump(docs_list, f, ensure_ascii=False, indent=2)
 
     def add_document(self, text: str, filename: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None) -> str:
+        self.reload()
         doc_id = str(uuid.uuid4())
         self.documents[doc_id] = {
             "id": doc_id,
@@ -66,21 +71,25 @@ class DocumentStore:
         self.save()
         return doc_id
 
-def get_document(self, doc_id: str) -> dict:
-    # existing lookup (adjust to your implementation)
-    doc = self._docs_by_id.get(doc_id)  # or however you store docs
-    if not doc:
-        return {}
-    # ensure text key exists
-    text = doc.get("text") or doc.get("content") or ""
-    filename = doc.get("filename") or doc.get("id") or None
-    metadata = doc.get("metadata") or {}
-    return {"id": doc_id, "text": text, "filename": filename, "metadata": metadata}
+    def get_document(self, doc_id: str) -> dict:
+        """Return {id, text, filename, metadata}, or {} if there is no such document."""
+        self.reload()
+        doc = self.documents.get(doc_id)
+        if not doc:
+            return {}
+        metadata = doc.get("metadata") or {}
+        return {
+            "id": doc_id,
+            "text": doc.get("text") or doc.get("content") or "",
+            "filename": doc.get("filename") or metadata.get("filename") or doc_id,
+            "metadata": metadata,
+        }
 
     def all_documents(self) -> List[Dict[str, Any]]:
         """
         Return a list of document dicts.
         """
+        self.reload()
         return list(self.documents.values())
 
 # -------------------------

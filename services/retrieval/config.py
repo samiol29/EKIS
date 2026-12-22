@@ -29,6 +29,14 @@ class Settings:
     embedding_model: str = field(default_factory=lambda: os.getenv("EKIS_EMBEDDING_MODEL", "sentence-transformers/all-mpnet-base-v2"))
     reranker_model: str = field(default_factory=lambda: os.getenv("CROSS_ENCODER_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2"))
 
+    chunker: str = field(default_factory=lambda: os.getenv("EKIS_CHUNKER", "semantic"))
+    chunk_max_tokens: int = field(default_factory=lambda: _int("EKIS_CHUNK_MAX_TOKENS", 320))
+    chunk_overlap_tokens: int = field(default_factory=lambda: _int("EKIS_CHUNK_OVERLAP_TOKENS", 50))
+    chunk_min_tokens: int = field(default_factory=lambda: _int("EKIS_CHUNK_MIN_TOKENS", 80))
+    chunk_breakpoint_percentile: int = field(default_factory=lambda: _int("EKIS_CHUNK_BREAKPOINT_PERCENTILE", 10))
+
+    chunk_breakpoint_window: int = field(default_factory=lambda: _int("EKIS_CHUNK_BREAKPOINT_WINDOW", 3))
+
     rerank: bool = field(default_factory=lambda: _flag("EKIS_RERANK", True))
     candidate_pool: int = field(default_factory=lambda: _int("EKIS_CANDIDATE_POOL", 100))
     rerank_depth: int = field(default_factory=lambda: _int("EKIS_RERANK_DEPTH", 50))
@@ -39,6 +47,10 @@ class Settings:
     debug: bool = field(default_factory=lambda: _flag("EKIS_DEBUG_ENABLED", False))
 
     def __post_init__(self):
-        for name in ("candidate_pool", "rerank_depth", "max_chunks_per_doc"):
+        for name in ("candidate_pool", "rerank_depth", "max_chunks_per_doc", "chunk_breakpoint_window"):
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be at least 1")
+        if self.chunker not in ("semantic", "fixed"):
+            raise ValueError("EKIS_CHUNKER must be 'semantic' or 'fixed'")
+        if not 0 <= self.chunk_overlap_tokens < self.chunk_max_tokens // 2:
+            raise ValueError("chunk overlap must be less than half the chunk size")

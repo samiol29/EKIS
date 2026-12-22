@@ -77,7 +77,7 @@ New package `services/retrieval/`. Existing modules stay and call into it.
 ### 5.1 Chunking
 
 - **Modes.** `EKIS_CHUNKER=semantic` (default) or `fixed`.
-  - `semantic`: split at headings, then paragraphs, then sentences. Start a new chunk where the embedding similarity of neighbouring sentences drops sharply.
+  - `semantic`: split at headings, then paragraphs, then sentences. Start a new chunk where the embedding similarity between the 3 sentences before a gap and the 3 after it drops sharply (lowest 10% in that document). Comparing single sentences was tried and found the wrong boundary.
   - `fixed`: windows of a set token length with overlap, ignoring structure. It is the baseline.
 - **Measurement.** Both modes count tokens with the embedding model's own tokenizer, on the exact string that will be embedded (title prefix, text and special tokens). Token counts of pieces are not added together.
 - **Limits.** Target 320 tokens, overlap 50. The hard limit is read from the model (`max_seq_length`, 384 today), and a setting above it is rejected. A sentence longer than the limit is split by tokens.
@@ -146,6 +146,9 @@ Changed documents are re-chunked, both indexes are rebuilt from the stored chunk
 | `EKIS_CHUNKER` | semantic | `semantic` or `fixed` |
 | `EKIS_CHUNK_MAX_TOKENS` | 320 | Cannot exceed the model limit |
 | `EKIS_CHUNK_OVERLAP_TOKENS` | 50 | Repeated between neighbouring chunks |
+| `EKIS_CHUNK_MIN_TOKENS` | 80 | No topic or heading cut before this size |
+| `EKIS_CHUNK_BREAKPOINT_PERCENTILE` | 10 | How sharp a similarity drop must be |
+| `EKIS_CHUNK_BREAKPOINT_WINDOW` | 3 | Sentences compared on each side |
 | `EKIS_CANDIDATE_POOL` | 100 | Chunks taken from each search |
 | `EKIS_RERANK_DEPTH` | 50 | Fused chunks that are re-ranked |
 | `EKIS_RRF_K` | 60 | Fusion constant |

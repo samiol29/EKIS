@@ -36,8 +36,7 @@ class Reranker:
                 logger.warning("Query shortened from %d to %d tokens for re-ranking", len(ids), keep)
                 return shorter
             keep -= 1
-        logger.warning("A passage alone exceeds the re-ranker limit; the model will truncate it")
-        return query
+        raise ValueError("A chunk is too long for the re-ranker on its own")
 
     def scores(self, query: str, passages: list[str]) -> list[float]:
         if not passages:

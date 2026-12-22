@@ -13,6 +13,7 @@ Verified by running the API on a copy of the committed files:
 - A search returns results with empty text. The default index (`./faiss.index`, `./id_map.json`) holds 3 vectors whose IDs are not in `storage/documents.json`.
 - `DocumentStore` has no `get_document` or `all_documents`, because both are indented outside the class.
 - `all-mpnet-base-v2` reads at most 384 tokens. The stored documents are 79 to 55,308 tokens long. For the two largest, 0.7% of the text is embedded.
+- The 3 indexed vectors are three identical `mpnet` embeddings of `sample_test_document.pdf`, committed on 28 Nov 2025 (`f258b8d`). On 29 Nov (`6ed9a83`) the document store moved to `storage/`, but the index default stayed in the repo root.
 
 ### Agents and citations
 
@@ -21,7 +22,7 @@ Verified by running the API on a copy of the committed files:
 | Google ADK pipeline | No. `services/root_agent/router.py` routes by keyword rules (`nlu.py`) | Yes. Cell 10: `GuardrailAgent` (line 5), `RetrieverAgent` (line 21), `WriterAgent` (line 38), `SequentialAgent` (line 65) |
 | Cited answers | No. `writer_agent.py:14-37` joins excerpts and cites nothing | Partly. Cell 6 line 47 tags chunks `[Source: file.pdf]`; cell 10 line 59 asks the writer to keep the tags |
 
-The notebook's citations name a file, not a chunk, and no code checks them. Both features are therefore in the v2 plan.
+The notebook's citations name a file, not a chunk, and no code checks them. Both features are therefore in the v2 plan. The classes in `services/root_agent/subagents/` are plain Python, not ADK sub-agents.
 
 ## 3. Data flow
 
@@ -71,7 +72,64 @@ New package `services/retrieval/`. Existing modules stay and call into it.
 
 `api/retriever_api.py`, `services/storage/retriever.py` and `search_agent.py` all call `pipeline.py`, so there is one search path instead of three.
 
-## 5. Settings
+## 5. Components
+
+### 5.1 Chunking
+
+- **Modes.** `EKIS_CHUNKER=semantic` (default) or `fixed`.
+  - `semantic`: split at headings, then paragraphs, then sentences. Start a new chunk where the embedding similarity of neighbouring sentences drops sharply.
+  - `fixed`: windows of a set token length with overlap, ignoring structure. It is the baseline.
+- **Measurement.** Both modes count tokens with the embedding model's own tokenizer, on the exact string that will be embedded (title prefix, text and special tokens). Token counts of pieces are not added together.
+- **Limits.** Target 320 tokens, overlap 50. The hard limit is read from the model (`max_seq_length`, 384 today), and a setting above it is rejected. A sentence longer than the limit is split by tokens.
+- **Guarantee.** The index build raises an error on an oversized chunk. A test tokenizes every chunk without truncation and fails if any exceeds the limit, using the stored documents plus awkward inputs (a huge sentence, a long string without spaces, a table).
+- **Stored per chunk.** Chunk ID (`<doc_id>:<position>`), document ID, title, section heading, position and character offsets.
+- **Limitation.** The stored PDF text has lost font information, so heading detection is a heuristic.
+
+### 5.2 HyDE and query rewriting
+
+- The LLM writes `EKIS_HYDE_PASSAGES` short passages (default 1) that could answer the query.
+- Query vector = normalised mean of the query embedding and the passage embeddings (Gao et al., 2022).
+- **The passages are used for vector search only.** BM25 and the re-ranker receive the user's original query. A test checks this.
+- Output length is capped so that a passage fits the embedding limit; its token count is logged.
+- The cache key covers the model, prompt, settings and query.
+- On a timeout or error, search falls back to the plain query vector and logs it.
+- Rewriting is a separate switch and is not called HyDE. It changes only the text embedded for vector search, as in the notebook.
+
+### 5.3 Fusion
+
+- Reciprocal rank fusion over chunk ranks: `score = sum(1 / (60 + rank))` across the searches that returned the chunk.
+- Each search contributes `EKIS_CANDIDATE_POOL` chunks (100), whatever `top_k` is.
+- With one search switched off, the order is that of the other.
+- Ties are broken by chunk ID.
+
+### 5.4 Re-ranking
+
+- `ms-marco-MiniLM-L-6-v2` scores the original query against the full text of each of the top `EKIS_RERANK_DEPTH` fused chunks (50).
+- Its limit is 512 tokens for query and chunk together. If a long query would overflow it, the query is shortened and logged; the chunk is never cut.
+- Results then keep one best chunk per document. Chunks below the re-rank depth follow in fused order.
+- Each result carries `rank` and the BM25, vector, fusion and re-rank scores. `score` is the re-rank score, or the fusion score for results that were not re-ranked, so order by `rank`.
+
+### 5.5 Answers and citations
+
+- The writer receives the retrieved chunks with their IDs and returns a list of claims, each with chunk IDs.
+- `/v1/answer` **rejects every citation ID that was not retrieved for that request** and lists it in `rejected_citations`. A claim left without a valid citation is dropped. If no claim is left, the response says "not found in the documents".
+- **This does not prove that a cited chunk supports the claim.** It proves only that the chunk exists and was retrieved. The README and the API description must say so.
+- **Without an LLM key, or if the call fails,** the response has `response_type: "excerpts"` and `answer: null`, and lists passages. Excerpts are never presented as an answer. Agent endpoints keep their `answer` field for compatibility, but its text starts with "Excerpts only, no answer was generated".
+
+### 5.6 Index safety
+
+The manifest stores:
+
+- the embedding model name, its token limit and dimension
+- the chunker mode and settings, and the BM25 settings
+- the ordered chunk IDs (position in the list is the FAISS row)
+- a SHA-256 hash of every document
+
+Loading fails, and the API does not start, if any of these disagrees with the configuration or with `documents.json`, or if the chunk, vector and BM25 counts differ. The error names the mismatch and the rebuild command. v1's silent fallback to hash-based dummy vectors is removed. `/v1/ingest` and `/v1/reindex` update the manifest with the index.
+
+Changed documents are re-chunked, both indexes are rebuilt from the stored chunks, and the files are swapped in together. `bm25s` has no incremental update.
+
+## 6. Settings
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -80,20 +138,51 @@ New package `services/retrieval/`. Existing modules stay and call into it.
 | `EKIS_RERANK` | on | Cross-encoder re-ranking |
 | `EKIS_HYDE` | off | Needs an LLM |
 | `EKIS_REWRITE` | off | The old query rewriting |
+| `EKIS_GUARD` | on | Safety check before retrieval, only when an LLM is configured |
 | `EKIS_HYDE_PASSAGES` | 1 | Passages per query |
+| `EKIS_HYDE_TEMPERATURE` | 0 | Must be above 0 for more than one passage |
 | `EKIS_LLM_MODEL` | chosen in Stage 5 | Model for HyDE, rewriting and answers |
-| `EKIS_LLM_TIMEOUT_S` | 10 | After this, HyDE falls back to plain vector search |
-| `EKIS_CANDIDATE_POOL` | 100 | Chunks taken from each search, independent of `top_k` |
-| `EKIS_RERANK_DEPTH` | 50 | Fused candidates that are re-ranked |
+| `EKIS_LLM_TIMEOUT_S` | 10 | Then fall back |
+| `EKIS_CHUNKER` | semantic | `semantic` or `fixed` |
+| `EKIS_CHUNK_MAX_TOKENS` | 320 | Cannot exceed the model limit |
+| `EKIS_CHUNK_OVERLAP_TOKENS` | 50 | Repeated between neighbouring chunks |
+| `EKIS_CANDIDATE_POOL` | 100 | Chunks taken from each search |
+| `EKIS_RERANK_DEPTH` | 50 | Fused chunks that are re-ranked |
 | `EKIS_RRF_K` | 60 | Fusion constant |
-| `EKIS_CHUNK_MAX_TOKENS` | 320 | Includes the title prefix; the model limit is 384 |
-| `EKIS_CHUNK_OVERLAP_TOKENS` | 50 | Whole sentences repeated between neighbouring chunks |
 | `EKIS_CACHE` | off | Result cache |
 | `EKIS_DEBUG_ENABLED` | off (v1: on) | Debug files |
 
-The numeric defaults are starting values, not tuned results. Any tuning must use development data, never test queries.
+Numeric defaults are starting values, not tuned results. Any tuning must use development data, never test queries.
 
-## 6. Design choices
+## 7. Agent pipeline
+
+```mermaid
+flowchart LR
+    S((start)) --> G[guard: LlmAgent] --> C[check: function]
+    C -- BLOCK --> X[refuse: function]
+    C -- OK --> R[retrieve: function] --> W[writer: LlmAgent] --> V[verify citations: function]
+```
+
+`retrieve` reads the user's original message from session state, not the guard's output.
+
+Tested with ADK 2.17.1 and a fake model (no API calls):
+
+| Composition | Result |
+|---|---|
+| The notebook's chain, including the retriever's tool call, as `Workflow` edges | Works; `{user_query}` is filled |
+| The graph above, allowed and blocked queries | Works; a blocked query never reaches the writer |
+| An agent with `sub_agents` inside a `Workflow` | Works; control transfers to the child |
+| A `Workflow` inside a `Workflow` | Works |
+| A `Workflow` as a sub-agent of an `LlmAgent` | **Fails** with a validation error |
+
+Consequences:
+
+- v2 uses no `sub_agents`. No `LlmAgent` can delegate to the EKIS workflow as a sub-agent; the API calls it through a runner.
+- A plain `LlmAgent` node sees only the previous node's output, not the conversation, so `retrieve` must pass everything the writer needs.
+- A function node's result arrives in `event.output`, not `event.content`, so the caller must read both. The notebook's run loop reads only content.
+- Not tested: a real model honouring the claim schema.
+
+## 8. Design choices
 
 | Choice | Why | Main alternative | Why not |
 |---|---|---|---|
@@ -108,19 +197,9 @@ The numeric defaults are starting values, not tuned results. Any tuning must use
 | Retrieval is a plain function in the agent pipeline | An LLM cannot alter the query or the retrieved text | v1 notebook: an LLM agent calls a tool | Its instruction to pass text through unchanged cannot be enforced |
 | ADK `Workflow` | `SequentialAgent` is deprecated in the installed ADK 2.17.1 | `SequentialAgent` | Scheduled for removal |
 | Code checks every citation | A cited chunk ID must be one that was retrieved | Trust the prompt | Invented citations would pass |
+| Keep a fixed-size chunker | Shows whether semantic splitting earns its complexity | Semantic only | No baseline to compare against |
 
-The citation check proves that a cited chunk exists and was retrieved. It does not prove that the chunk supports the claim.
-
-## 7. Details that affect correctness
-
-- **Index safety.** The manifest stores each document's ID and content hash, the embedding model and the chunk settings. The API refuses to start on any mismatch and prints the rebuild command.
-- **Adding and removing.** Changed documents are re-chunked, both indexes are rebuilt from the stored chunks, and the files are swapped in together. `bm25s` has no incremental update.
-- **Stable order.** Ties are broken by chunk ID.
-- **Short result lists.** Results are one best chunk per document, so a `top_k` above the number of matching documents returns fewer.
-- **Headings.** The stored text comes from PDF extraction and has lost font information, so heading detection is a heuristic. Stage 3 shows examples.
-- **Rewriting and HyDE.** Rewriting changes only the vector-search query, as in the notebook. BM25 and the re-ranker always use the original query.
-
-## 8. API compatibility
+## 9. API compatibility
 
 Kept: `/v1/health`, `/metrics`, `/v1/search`, `/v1/doc/{id}`, `/v1/reindex`, `/v1/ingest`, `/v1/agent/query`, `/query`, `/upload_file`, `/index_status`, `/health`.
 
@@ -130,7 +209,7 @@ Changes that need approval:
 2. New endpoint `POST /v1/answer` for cited answers.
 3. `writer_agent` answers change from joined excerpts to cited claims, with the excerpt behaviour kept when no LLM key is set.
 
-## 9. Build order
+## 10. Build order
 
 | Stage | Delivers | Paid calls |
 |---|---|---|
@@ -144,7 +223,7 @@ Changes that need approval:
 
 `storage/` and the index files are backed up before Stage 2 changes anything.
 
-## 10. Environment
+## 11. Environment
 
 macOS on Apple M5, 16 GB. Python 3.12 in `.venv`.
 
@@ -165,7 +244,7 @@ Suggested, not done:
 
 `.env` sets `GEMINI_MODEL=gemini-2.5-flash`, which was [deprecated on December 1, 2026](https://ai.google.dev/gemini-api/docs/deprecations). Stage 5 chooses the model.
 
-## 11. README claims
+## 12. README claims
 
 "Notebook" means true of the 2025 notebook, which can no longer run.
 
@@ -180,7 +259,7 @@ Suggested, not done:
 | 7 | Custom PyPDF ingestion | Yes (also `pdfplumber` in one path) | True after v2 |
 | 8 | Chunks on semantic boundaries | No | True after v2 |
 | 9 | Endpoint `/v1/retriever/search` | No, it is `/v1/search` | Remove |
-| 10 | Sub-millisecond retrieval | No measurement | Remove; report measured times |
+| 10 | Sub-millisecond retrieval | No. Embedding one query alone took a median 4.8 ms on an M5 | Remove; report measured times |
 | 11 | Air-gapped | Not on first run | True after v2 for default search once models are cached; test it |
 | 12 | System B: ADK, Gemini 2.5 Flash, Kaggle | Notebook, which uses Flash-Lite | Remove; describe v2 |
 | 13 | Guardrail, Retriever, Writer pipeline | Notebook | True after v2 |

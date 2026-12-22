@@ -62,13 +62,16 @@ class Settings:
     hyde_temperature: float = field(default_factory=lambda: _float("EKIS_HYDE_TEMPERATURE", 0.0))
     rewrite: bool = field(default_factory=lambda: _flag("EKIS_REWRITE", False))
 
+    guard: bool = field(default_factory=lambda: _flag("EKIS_GUARD", True))
+    answer_chunks: int = field(default_factory=lambda: _int("EKIS_ANSWER_CHUNKS", 5))
+
     cache: bool = field(default_factory=lambda: _flag("EKIS_CACHE", False))
     cache_ttl: int = field(default_factory=lambda: _int("CACHE_TTL_SECONDS", 300))
     debug: bool = field(default_factory=lambda: _flag("EKIS_DEBUG_ENABLED", False))
 
     def __post_init__(self):
         for name in ("candidate_pool", "rerank_depth", "max_chunks_per_doc", "chunk_breakpoint_window",
-                     "hyde_passages", "rrf_k"):
+                     "hyde_passages", "rrf_k", "answer_chunks"):
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be at least 1")
         if not (self.vector or self.bm25):

@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from services.retrieval.agents import Answerer
 from services.retrieval.config import Settings
 from services.retrieval.documents import load_documents, metadata_of
 from services.retrieval.pipeline import SearchService
@@ -70,6 +71,27 @@ class SearchResponse(BaseModel):
     results: List[SearchResult]
     took_ms: float
     query_steps: Dict[str, str]
+
+
+class AnswerRequest(BaseModel):
+    query: str
+    top_k: Optional[int] = Field(None, gt=0, le=20, description="Passages given to the writer")
+    filters: Optional[Dict[str, Any]] = None
+
+
+class AnswerResponse(BaseModel):
+    query: str
+    response_type: str  # "answer", "not_found", "excerpts" or "refused"
+    answer: Optional[str]
+    claims: List[Dict[str, Any]]
+    citations: List[Dict[str, Any]]
+    rejected_citations: List[str]
+    passages: List[Dict[str, Any]]
+    detail: Optional[str]
+    note: str
+    query_steps: Dict[str, str]
+    llm_model: Optional[str]
+    took_ms: float
 
 
 # ---------------------------
@@ -157,8 +179,10 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     )
     settings = settings or Settings()
     service = SearchService(settings)
+    answerer = Answerer(service)
     cache: Dict[tuple, tuple] = {}
     app.state.service = service
+    app.state.answerer = answerer
 
     @app.on_event("startup")
     def startup_event():
@@ -206,6 +230,18 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         if settings.cache and not any(s.startswith("failed") for s in steps.values()):
             cache[key] = (start, response)
         return response
+
+    @app.post("/v1/answer", response_model=AnswerResponse)
+    def answer(req: AnswerRequest):
+        """
+        An answer as claims that cite retrieved passages. Every cited ID is checked against
+        what was retrieved; that does not prove the passage supports the claim. Without an
+        LLM key, or if a call fails, response_type is "excerpts" and answer is null.
+        With a key, the query and the passages are sent to Google.
+        """
+        start = time.time()
+        result = answerer.answer(req.query, req.filters, req.top_k)
+        return AnswerResponse(**result, took_ms=(time.time() - start) * 1000.0)
 
     @app.get("/v1/doc/{doc_id}", response_model=Document)
     def get_doc(doc_id: str):

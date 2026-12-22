@@ -20,7 +20,7 @@ class AgentQuery(BaseModel):
     text: str
 
 @app.post("/v1/agent/query")
-async def agent_query(q: AgentQuery):
+def agent_query(q: AgentQuery):
     """
     Run the full RootAgent flow for a single user query.
     Returns the AgentResponse (as dict).

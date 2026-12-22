@@ -17,6 +17,9 @@ def main(argv=None) -> int:
     search.add_argument("--method", choices=["vector", "bm25", "hybrid"], default=None,
                         help="default: the searches switched on in the settings")
     search.add_argument("--hyde", action="store_true", help="write a passage with the LLM and search near it")
+    ask = sub.add_parser("answer", help="cited answer; needs an API key, else lists excerpts")
+    ask.add_argument("query")
+    ask.add_argument("--hyde", action="store_true")
     chunks = sub.add_parser("chunks", help="show the chunks of one document")
     chunks.add_argument("doc", help="start of a document ID")
     chunks.add_argument("--limit", type=int, default=3)
@@ -46,6 +49,19 @@ def main(argv=None) -> int:
         for r in results:
             print(f"{r.rank}. {r.score:8.3f}  {r.chunk_id[:8]}:{r.chunk_id.split(':')[-1]}  {r.metadata['filename']}")
             print("     " + " ".join(r.text.split())[:100])
+    elif args.command == "answer":
+        from .agents import Answerer
+        from .answer import as_text
+
+        result = Answerer(service).answer(args.query)
+        print(f"response_type: {result['response_type']}  model: {result['llm_model']}  steps: {result['query_steps']}")
+        if result["detail"]:
+            print(f"detail: {result['detail']}")
+        print(as_text(result))
+        for c in result["citations"]:
+            print(f"  [{c['chunk_id']}] {c['title']}" + (f", {c['section']}" if c["section"] else ""))
+        if result["rejected_citations"]:
+            print(f"rejected citations: {result['rejected_citations']}")
     elif args.command == "chunks":
         found = [c for c in service._index.chunks if c.doc_id.startswith(args.doc)]
         print(f"{len(found)} chunks")

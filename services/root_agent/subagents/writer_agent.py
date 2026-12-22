@@ -2,10 +2,12 @@
 from typing import Dict, Any, List, Optional
 import textwrap
 
+from services.retrieval.answer import EXCERPTS_PREFIX
+
 class WriterAgent:
     """
-    Simple writer utility used synchronously by router.
-    Converts search results into a human-readable answer string.
+    Used by the router when no LLM is configured. It lists passages and says that they
+    are not an answer. Cited answers come from services/retrieval/agents.py.
     """
 
     def __init__(self):
@@ -22,7 +24,7 @@ class WriterAgent:
             answer_body = f"Sorry — no relevant passages found for: {query}"
         else:
             joined = "\n\n".join(parts)
-            answer_body = f"Answer (based on retrieved passages):\n\n{joined}"
+            answer_body = f"{joined}"
             # shorten to avoid massive outputs
             answer_body = textwrap.shorten(answer_body, width=max_chars, placeholder="...")
 
@@ -33,5 +35,6 @@ class WriterAgent:
             answer = f"Context: {mem_short}\n\n{answer_body}"
         else:
             answer = answer_body
+        answer = f"{EXCERPTS_PREFIX}.\n\n{answer}"
 
         return {"answer": answer, "query": query, "result_count": len(results)}

@@ -15,6 +15,10 @@ def _int(name: str, default: int) -> int:
     return int(os.getenv(name, default))
 
 
+def _float(name: str, default: float) -> float:
+    return float(os.getenv(name, default))
+
+
 def _data_dir() -> Path:
     return Path(os.getenv("EKIS_DATA_DIR", "storage"))
 
@@ -36,6 +40,9 @@ class Settings:
     chunk_breakpoint_percentile: int = field(default_factory=lambda: _int("EKIS_CHUNK_BREAKPOINT_PERCENTILE", 10))
 
     chunk_breakpoint_window: int = field(default_factory=lambda: _int("EKIS_CHUNK_BREAKPOINT_WINDOW", 3))
+
+    bm25_k1: float = field(default_factory=lambda: _float("EKIS_BM25_K1", 1.2))
+    bm25_b: float = field(default_factory=lambda: _float("EKIS_BM25_B", 0.75))
 
     rerank: bool = field(default_factory=lambda: _flag("EKIS_RERANK", True))
     candidate_pool: int = field(default_factory=lambda: _int("EKIS_CANDIDATE_POOL", 100))

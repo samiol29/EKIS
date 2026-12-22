@@ -59,9 +59,9 @@ New package `services/retrieval/`. Existing modules stay and call into it.
 |---|---|
 | `config.py` | All settings, read once from the environment |
 | `chunking.py` | Split documents into chunks |
-| `embeddings.py` | Wrap the existing `FAISSIndex` model; batch and normalise |
+| `embeddings.py` | Load the same model as the old `FAISSIndex` class, without its index files; batch and normalise |
 | `bm25.py` | Build and query the BM25 index |
-| `index.py` | Build, save, load and verify both indexes and the manifest |
+| `index.py` | Build, save, load and verify the indexes and the manifest. BM25 is rebuilt from the saved chunks on load, so it has no file of its own |
 | `hyde.py`, `rewrite.py` | Query-side LLM steps |
 | `llm.py` | One client with timeout, cache and call counting |
 | `fusion.py` | Reciprocal rank fusion |
@@ -153,6 +153,7 @@ Changed documents are re-chunked, both indexes are rebuilt from the stored chunk
 | `EKIS_RERANK_DEPTH` | 50 | Fused chunks that are re-ranked |
 | `EKIS_RRF_K` | 60 | Fusion constant |
 | `EKIS_MAX_CHUNKS_PER_DOC` | 3 | Most chunks one document may contribute to a result list |
+| `EKIS_BM25_K1` / `EKIS_BM25_B` | 1.2 / 0.75 | Standard Lucene values, not tuned |
 | `EKIS_CACHE` | off | Result cache |
 | `EKIS_DEBUG_ENABLED` | off (v1: on) | Debug files |
 

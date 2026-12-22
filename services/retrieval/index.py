@@ -10,6 +10,7 @@ from pathlib import Path
 import faiss
 import numpy as np
 
+from .bm25 import BM25Index, fingerprint as bm25_fingerprint
 from .chunking import Chunk, chunk_document, settings_fingerprint
 from .documents import document_hash
 
@@ -27,6 +28,7 @@ class Index:
     vectors: np.ndarray
     faiss_index: "faiss.Index"
     doc_hashes: dict[str, str]
+    bm25: BM25Index
 
 
 def _faiss(vectors: np.ndarray, dim: int):
@@ -34,6 +36,10 @@ def _faiss(vectors: np.ndarray, dim: int):
     if len(vectors):
         index.add(vectors)
     return index
+
+
+def _bm25(chunks, settings) -> BM25Index:
+    return BM25Index([c.embed_text for c in chunks], [c.chunk_id for c in chunks], settings.bm25_k1, settings.bm25_b)
 
 
 def build_index(records, settings, embedder, previous: Index | None = None) -> Index:
@@ -51,7 +57,8 @@ def build_index(records, settings, embedder, previous: Index | None = None) -> I
             if new:
                 rows.append(embedder.encode([c.embed_text for c in new]))
     vectors = np.vstack(rows).astype(np.float32) if rows else np.zeros((0, embedder.dim), np.float32)
-    return Index(chunks, vectors, _faiss(vectors, embedder.dim), {r["id"]: document_hash(r) for r in records})
+    return Index(chunks, vectors, _faiss(vectors, embedder.dim), {r["id"]: document_hash(r) for r in records},
+                 _bm25(chunks, settings))
 
 
 def _chunk_lines(chunks) -> str:
@@ -76,6 +83,7 @@ def save_index(index: Index, settings, embedder) -> None:
         "max_seq_length": embedder.max_seq_length,
         "dimension": embedder.dim,
         "chunker": settings_fingerprint(settings),
+        "bm25": bm25_fingerprint(settings.bm25_k1, settings.bm25_b),
         "chunk_ids": [c.chunk_id for c in index.chunks],
         "chunks_sha256": hashlib.sha256(lines.encode("utf-8")).hexdigest(),
         "documents": index.doc_hashes,
@@ -99,6 +107,7 @@ def load_index(records, settings, embedder) -> Index:
         "max_seq_length": embedder.max_seq_length,
         "dimension": embedder.dim,
         "chunker": settings_fingerprint(settings),
+        "bm25": bm25_fingerprint(settings.bm25_k1, settings.bm25_b),
     }
     for key, value in expected.items():
         if manifest.get(key) != value:
@@ -126,4 +135,4 @@ def load_index(records, settings, embedder) -> Index:
             f"Counts differ: {len(chunks)} chunks, {len(vectors)} embeddings, {stored_faiss.ntotal} FAISS vectors")
     if len(chunks) and not np.allclose(stored_faiss.reconstruct_n(0, len(chunks)), vectors):
         raise IndexMismatchError("FAISS vectors differ from embeddings.npy")
-    return Index(chunks, vectors, stored_faiss, stored)
+    return Index(chunks, vectors, stored_faiss, stored, _bm25(chunks, settings))

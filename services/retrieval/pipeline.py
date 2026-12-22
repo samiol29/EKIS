@@ -128,6 +128,10 @@ class SearchService:
         self.refresh()
         return {"documents": len(self._records), "chunks": len(self._index.chunks), "vectors": self._index.faiss_index.ntotal}
 
+    def _matches(self, row: int, filters: dict) -> bool:
+        metadata = docs.metadata_of(self._records[self._index.chunks[row].doc_id])
+        return all(metadata.get(k) == v for k, v in filters.items())
+
     def _vector_candidates(self, query: str, filters) -> list[tuple[int, float]]:
         """(chunk row, cosine). The pool size never depends on top_k."""
         total = len(self._index.chunks)
@@ -137,20 +141,32 @@ class SearchService:
         scores, rows = self._index.faiss_index.search(self.embedder.encode_query(query), wanted)
         hits = []
         for row, score in zip(rows[0], scores[0]):
-            metadata = docs.metadata_of(self._records[self._index.chunks[row].doc_id])
-            if not filters or all(metadata.get(k) == v for k, v in filters.items()):
+            if not filters or self._matches(row, filters):
                 hits.append((int(row), float(score)))
         hits.sort(key=lambda h: (-h[1], self._index.chunks[h[0]].chunk_id))
         return hits[: self.settings.candidate_pool]
 
-    def search(self, query: str, top_k: int = 10, filters: dict | None = None, use_rerank: bool = True) -> list[Result]:
+    def _bm25_candidates(self, query: str, filters) -> list[tuple[int, float]]:
+        """(chunk row, BM25 score), from the same pool size as vector search."""
+        total = len(self._index.chunks)
+        hits = self._index.bm25.search(query, total if filters else self.settings.candidate_pool)
+        if filters:
+            hits = [h for h in hits if self._matches(h[0], filters)]
+        return hits[: self.settings.candidate_pool]
+
+    def search(self, query: str, top_k: int = 10, filters: dict | None = None, use_rerank: bool = True,
+               method: str = "vector") -> list[Result]:
+        """`method` picks one search. Fusing the two is Stage 6 of docs/DESIGN.md."""
+        if method not in ("vector", "bm25"):
+            raise ValueError("method must be 'vector' or 'bm25'")
         if not (query or "").strip():
             return []
         with self._lock:
             self.refresh()
-            hits = self._vector_candidates(query, filters)
+            find = self._vector_candidates if method == "vector" else self._bm25_candidates
             chunks = self._index.chunks
-            ranked = [(row, v, {"vector": v, "rerank": None}) for row, v in hits]
+            empty = {"vector": None, "bm25": None, "rerank": None}
+            ranked = [(row, s, {**empty, method: s}) for row, s in find(query, filters)]
             if use_rerank and self.settings.rerank and ranked:
                 head = ranked[: self.settings.rerank_depth]
                 scores = self.reranker.scores(query, [chunks[row].embed_text for row, _, _ in head])

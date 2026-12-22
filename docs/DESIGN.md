@@ -42,7 +42,7 @@ flowchart TD
         Q --> KS[BM25 search]
         VS --> RRF[Reciprocal rank fusion]
         KS --> RRF
-        RRF --> CE[Cross-encoder re-rank] --> OUT[Ranked chunks, one best per document]
+        RRF --> CE[Cross-encoder re-rank] --> OUT[Ranked chunks, at most N per document]
     end
     subgraph Answer
         OUT --> W[Writer LLM] --> V[Citation check] --> A[Answer or 'not found in the documents']
@@ -106,7 +106,7 @@ New package `services/retrieval/`. Existing modules stay and call into it.
 
 - `ms-marco-MiniLM-L-6-v2` scores the original query against the full text of each of the top `EKIS_RERANK_DEPTH` fused chunks (50).
 - Its limit is 512 tokens for query and chunk together. If a long query would overflow it, the query is shortened and logged; the chunk is never cut.
-- Results then keep one best chunk per document. Chunks below the re-rank depth follow in fused order.
+- Results then keep at most `EKIS_MAX_CHUNKS_PER_DOC` chunks per document (default 3). Chunks below the re-rank depth follow in fused order. A document-level score, as the experiment needs, is its best chunk's score.
 - Each result carries `rank` and the BM25, vector, fusion and re-rank scores. `score` is the re-rank score, or the fusion score for results that were not re-ranked, so order by `rank`.
 
 ### 5.5 Answers and citations
@@ -149,6 +149,7 @@ Changed documents are re-chunked, both indexes are rebuilt from the stored chunk
 | `EKIS_CANDIDATE_POOL` | 100 | Chunks taken from each search |
 | `EKIS_RERANK_DEPTH` | 50 | Fused chunks that are re-ranked |
 | `EKIS_RRF_K` | 60 | Fusion constant |
+| `EKIS_MAX_CHUNKS_PER_DOC` | 3 | Most chunks one document may contribute to a result list |
 | `EKIS_CACHE` | off | Result cache |
 | `EKIS_DEBUG_ENABLED` | off (v1: on) | Debug files |
 

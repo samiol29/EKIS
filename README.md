@@ -9,6 +9,10 @@
 
 ---
 
+> **Note on the Kaggle notebook:** `notebooks/ekis-google-capstone.ipynb` is the original 2025 capstone version and is kept unchanged. Its embedding model, `text-embedding-004`, [was shut down on January 14, 2026](https://ai.google.dev/gemini-api/docs/deprecations), so the notebook no longer runs as written.
+>
+> **This branch (`ekis-v2`) is being rebuilt.** Parts of the description below are not yet true. See [docs/DESIGN.md](docs/DESIGN.md) for the status of each claim.
+
 ## 📖 Executive Summary
 **EKIS (Enterprise Knowledge Intelligence System)** addresses the critical "Information Retrieval Gap" in modern enterprises—where employees spend nearly **20% of their workweek** just hunting for existing data.
 

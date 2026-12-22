@@ -1,4 +1,4 @@
-"""python -m services.retrieval build | check | search "query" | chunks <doc id> | remove <doc id>"""
+"""python -m services.retrieval build | check | search "query" [--hyde] | chunks <doc id> | remove <doc id>"""
 import argparse
 import sys
 
@@ -15,6 +15,7 @@ def main(argv=None) -> int:
     search.add_argument("query")
     search.add_argument("--top-k", type=int, default=5)
     search.add_argument("--method", choices=["vector", "bm25"], default="vector")
+    search.add_argument("--hyde", action="store_true", help="write a passage with the LLM and search near it")
     chunks = sub.add_parser("chunks", help="show the chunks of one document")
     chunks.add_argument("doc", help="start of a document ID")
     chunks.add_argument("--limit", type=int, default=3)
@@ -22,6 +23,8 @@ def main(argv=None) -> int:
     remove.add_argument("doc_id")
     args = parser.parse_args(argv)
     service = SearchService()
+    if getattr(args, "hyde", False):
+        service.settings.hyde = True
     try:
         if args.command == "build":
             service.rebuild()
@@ -33,7 +36,13 @@ def main(argv=None) -> int:
     if args.command in ("build", "check"):
         print("OK: {documents} documents, {chunks} chunks, {vectors} vectors".format(**service.status()))
     elif args.command == "search":
-        for r in service.search(args.query, args.top_k, method=args.method):
+        results, steps = service.search_with_steps(args.query, args.top_k, method=args.method)
+        if args.hyde:
+            print(f"hyde: {steps['hyde']}  (model {service.settings.llm_model}, "
+                  f"API calls {service.llm.calls}, cache hits {service.llm.cache_hits})")
+            for passage in steps["passages"]:
+                print(f"passage ({service.embedder.count_tokens(passage)} embedding tokens): {passage}")
+        for r in results:
             print(f"{r.rank}. {r.score:8.3f}  {r.chunk_id[:8]}:{r.chunk_id.split(':')[-1]}  {r.metadata['filename']}")
             print("     " + " ".join(r.text.split())[:100])
     elif args.command == "chunks":

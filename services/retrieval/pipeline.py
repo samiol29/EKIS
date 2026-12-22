@@ -8,9 +8,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import documents as docs
+from . import hyde, rewrite
 from .config import Settings
 from .embeddings import Embedder
 from .index import Index, IndexMismatchError, build_index, load_index, save_index
+from .llm import LLM, LLMError
 
 logger = logging.getLogger(__name__)
 
@@ -29,8 +31,9 @@ class Result:
 
 
 class SearchService:
-    def __init__(self, settings: Settings | None = None):
+    def __init__(self, settings: Settings | None = None, llm: LLM | None = None):
         self.settings = settings or Settings()
+        self.llm = llm or LLM(self.settings)
         self._lock = threading.RLock()
         self._embedder = None
         self._reranker = None
@@ -132,13 +135,38 @@ class SearchService:
         metadata = docs.metadata_of(self._records[self._index.chunks[row].doc_id])
         return all(metadata.get(k) == v for k, v in filters.items())
 
-    def _vector_candidates(self, query: str, filters) -> list[tuple[int, float]]:
+    def query_vector(self, query: str):
+        """
+        The vector used by vector search, and what happened in each LLM step:
+        "off", "used", or "failed: why", in which case the plain query is used.
+        """
+        steps = {"rewrite": "off", "hyde": "off", "rewritten_query": None, "passages": []}
+        text = query
+        if self.settings.rewrite:
+            try:
+                text = steps["rewritten_query"] = rewrite.rewrite(self.llm, query)
+                steps["rewrite"] = "used"
+            except LLMError as error:
+                steps["rewrite"] = f"failed: {error}"
+                logger.warning("Query rewriting failed, using the query as typed: %s", error)
+        vector = self.embedder.encode_query(text)
+        if self.settings.hyde:
+            try:
+                steps["passages"] = hyde.passages(self.llm, self.embedder, query)
+                vector = hyde.combine(vector, self.embedder.encode(steps["passages"]))
+                steps["hyde"] = "used"
+            except LLMError as error:
+                steps["hyde"] = f"failed: {error}"
+                logger.warning("HyDE failed, using the plain query vector: %s", error)
+        return vector, steps
+
+    def _vector_candidates(self, vector, filters) -> list[tuple[int, float]]:
         """(chunk row, cosine). The pool size never depends on top_k."""
         total = len(self._index.chunks)
         if not total:
             return []
         wanted = total if filters else min(self.settings.candidate_pool, total)
-        scores, rows = self._index.faiss_index.search(self.embedder.encode_query(query), wanted)
+        scores, rows = self._index.faiss_index.search(vector, wanted)
         hits = []
         for row, score in zip(rows[0], scores[0]):
             if not filters or self._matches(row, filters):
@@ -156,17 +184,26 @@ class SearchService:
 
     def search(self, query: str, top_k: int = 10, filters: dict | None = None, use_rerank: bool = True,
                method: str = "vector") -> list[Result]:
+        return self.search_with_steps(query, top_k, filters, use_rerank, method)[0]
+
+    def search_with_steps(self, query: str, top_k: int = 10, filters: dict | None = None, use_rerank: bool = True,
+                          method: str = "vector") -> tuple[list[Result], dict]:
         """`method` picks one search. Fusing the two is Stage 6 of docs/DESIGN.md."""
         if method not in ("vector", "bm25"):
             raise ValueError("method must be 'vector' or 'bm25'")
+        steps = {"rewrite": "off", "hyde": "off", "rewritten_query": None, "passages": []}
         if not (query or "").strip():
-            return []
+            return [], steps
+        vector = None
+        if method == "vector":
+            vector, steps = self.query_vector(query)  # outside the lock: an LLM call can take seconds
         with self._lock:
             self.refresh()
             find = self._vector_candidates if method == "vector" else self._bm25_candidates
             chunks = self._index.chunks
             empty = {"vector": None, "bm25": None, "rerank": None}
-            ranked = [(row, s, {**empty, method: s}) for row, s in find(query, filters)]
+            source = vector if method == "vector" else query
+            ranked = [(row, s, {**empty, method: s}) for row, s in find(source, filters)]
             if use_rerank and self.settings.rerank and ranked:
                 head = ranked[: self.settings.rerank_depth]
                 scores = self.reranker.scores(query, [chunks[row].embed_text for row, _, _ in head])
@@ -184,7 +221,7 @@ class SearchService:
                                       chunk.title, chunk.section, docs.metadata_of(self._records[chunk.doc_id])))
                 if len(results) >= top_k:
                     break
-            return results
+            return results, steps
 
 
 _service: SearchService | None = None

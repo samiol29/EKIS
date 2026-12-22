@@ -69,6 +69,7 @@ class SearchResponse(BaseModel):
     query: str
     results: List[SearchResult]
     took_ms: float
+    query_steps: Dict[str, str]
 
 
 # ---------------------------
@@ -185,6 +186,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         if settings.cache and key in cache and start - cache[key][0] < settings.cache_ttl:
             return cache[key][1]
 
+        found, steps = service.search_with_steps(req.query, req.top_k, req.filters, req.use_rerank)
+        steps = {name: steps[name] for name in ("hyde", "rewrite")}
         results = [
             SearchResult(
                 id=r.doc_id,
@@ -195,11 +198,12 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 rank=r.rank,
                 scores=r.scores,
             )
-            for r in service.search(req.query, req.top_k, req.filters, req.use_rerank)
+            for r in found
         ]
-        response = SearchResponse(query=req.query, results=results, took_ms=(time.time() - start) * 1000.0)
+        response = SearchResponse(query=req.query, results=results, took_ms=(time.time() - start) * 1000.0,
+                                  query_steps=steps)
         dump_debug(settings, response.model_dump())
-        if settings.cache:
+        if settings.cache and not any(s.startswith("failed") for s in steps.values()):
             cache[key] = (start, response)
         return response
 

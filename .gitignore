@@ -30,3 +30,4 @@ __pycache__/
 *.pyc
 .venv/
 storage/index*/
+storage/llm_cache/

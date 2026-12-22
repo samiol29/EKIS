@@ -27,6 +27,14 @@ def make_settings(directory: Path, records=DOCS, **changes) -> Settings:
                     uploads_dir=directory / "uploads", **changes)
 
 
+@pytest.fixture(autouse=True)
+def no_real_llm(monkeypatch):
+    """Tests never see the API key or LLM settings, so they cannot make a real call."""
+    monkeypatch.setenv("EKIS_ENV_FILE", "")
+    for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "EKIS_HYDE", "EKIS_REWRITE", "EKIS_LLM"):
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture
 def settings(tmp_path):
     return make_settings(tmp_path)

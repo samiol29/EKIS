@@ -49,14 +49,28 @@ class Settings:
     rerank_depth: int = field(default_factory=lambda: _int("EKIS_RERANK_DEPTH", 50))
     max_chunks_per_doc: int = field(default_factory=lambda: _int("EKIS_MAX_CHUNKS_PER_DOC", 3))
 
+    llm: bool = field(default_factory=lambda: _flag("EKIS_LLM", True))
+    llm_model: str = field(default_factory=lambda: os.getenv("EKIS_LLM_MODEL", "gemini-3.5-flash-lite"))
+    llm_timeout: float = field(default_factory=lambda: _float("EKIS_LLM_TIMEOUT_S", 10))
+    llm_cache: bool = field(default_factory=lambda: _flag("EKIS_LLM_CACHE", True))
+    hyde: bool = field(default_factory=lambda: _flag("EKIS_HYDE", False))
+    hyde_passages: int = field(default_factory=lambda: _int("EKIS_HYDE_PASSAGES", 1))
+    hyde_temperature: float = field(default_factory=lambda: _float("EKIS_HYDE_TEMPERATURE", 0.0))
+    rewrite: bool = field(default_factory=lambda: _flag("EKIS_REWRITE", False))
+
     cache: bool = field(default_factory=lambda: _flag("EKIS_CACHE", False))
     cache_ttl: int = field(default_factory=lambda: _int("CACHE_TTL_SECONDS", 300))
     debug: bool = field(default_factory=lambda: _flag("EKIS_DEBUG_ENABLED", False))
 
     def __post_init__(self):
-        for name in ("candidate_pool", "rerank_depth", "max_chunks_per_doc", "chunk_breakpoint_window"):
+        for name in ("candidate_pool", "rerank_depth", "max_chunks_per_doc", "chunk_breakpoint_window",
+                     "hyde_passages"):
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be at least 1")
+        if self.hyde_passages > 1 and self.hyde_temperature <= 0:
+            raise ValueError("more than one HyDE passage needs EKIS_HYDE_TEMPERATURE above 0")
+        if self.llm_timeout <= 0:
+            raise ValueError("EKIS_LLM_TIMEOUT_S must be above 0")
         if self.chunker not in ("semantic", "fixed"):
             raise ValueError("EKIS_CHUNKER must be 'semantic' or 'fixed'")
         if not 0 <= self.chunk_overlap_tokens < self.chunk_max_tokens // 2:

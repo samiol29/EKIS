@@ -3,20 +3,19 @@ import docx
 import os
 
 from services.storage.document_store import DocumentStore
-from services.storage.faiss_index import FAISSIndex
+from services.retrieval.pipeline import get_service
 
 class DocumentAgent:
     """
     Handles:
     - File ingestion (PDF / TXT / DOCX)
     - Text extraction
-    - Embedding generation (FAISS)
+    - Chunking and indexing
     - Document storage
     """
 
     def __init__(self):
         self.store = DocumentStore()
-        self.index = FAISSIndex()
 
     def extract_text(self, filepath: str):
         ext = os.path.splitext(filepath)[1].lower()
@@ -44,11 +43,11 @@ class DocumentAgent:
         # extract text
         text = self.extract_text(filepath)
 
-        # store
-        doc_id = self.store.add_document(text, filename)
+        if not text.strip():
+            return {"error": "No text could be extracted from the file"}
 
-        # add to FAISS index
-        self.index.add_document(doc_id, text)
+        # store and index together
+        doc_id = get_service().add_document(text, {"filename": filename}, filename=filename)
 
         return {
             "status": "ok",

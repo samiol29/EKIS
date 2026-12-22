@@ -1,11 +1,5 @@
 # services/storage/retriever.py
-import numpy as np
-from .faiss_index import FAISSIndex
-from .document_store import DocumentStore
-
-# Initialize FAISS + DocumentStore
-faiss_manager = FAISSIndex()
-doc_store = DocumentStore()
+from services.retrieval.pipeline import get_service
 
 
 # -------------------------
@@ -32,76 +26,27 @@ def normalize_soft(sim, min_sim=-1.0, max_sim=1.0):
 
 
 # -------------------------
-#  FAISS + Rerank Search
+#  Vector search
 # -------------------------
 
 def search_query(query, k=5):
     """
-    Low-level FAISS search.
-    Uses FAISSIndex.search which returns cosine similarity scores.
+    Cosine search over chunks. rerank_score is the cosine, so min_score keeps its v1 meaning.
     """
-
-    raw_results = faiss_manager.search(query, k)
-
-    results = []
-    for rank, r in enumerate(raw_results):
-        doc_id = r["document_id"]
-        doc_entry = doc_store.get_document(doc_id)
-
-        if not doc_entry:
-            continue
-
-        results.append({
-            "rank": rank + 1,
-            "raw_score": r["score"],                   # FAISS inner-product (cosine)
-            "score": normalize_soft(r["score"]),      # optional normalized score
-            "doc_id": doc_id,
-            "filename": doc_entry.get("filename"),
-            "text": doc_entry.get("text")
-        })
-
-    return results
-
-
-def rerank_results(query, results):
-    """
-    Semantic reranking using *stored embeddings* from FAISSIndex.
-    Fast & consistent: no re-embedding of full text.
-    """
-
-    if not results:
-        return results
-
-    # normalized query embedding
-    q_emb = faiss_manager.embed(query)
-    q_emb = q_emb / (np.linalg.norm(q_emb) + 1e-12)
-    q_emb = q_emb.astype(np.float32)
-
-    reranked = []
-    for r in results:
-        doc_id = r["doc_id"]
-
-        # get precomputed unit embedding
-        doc_emb = faiss_manager.get_embedding_by_docid(doc_id)
-
-        # fallback: embed snippet if missing
-        if doc_emb is None:
-            snippet = r["text"][:1200]
-            emb = faiss_manager.embed(snippet)
-            doc_emb = emb / (np.linalg.norm(emb) + 1e-12)
-            doc_emb = doc_emb.astype(np.float32)
-
-        cos_sim = float(np.dot(q_emb, doc_emb))
-
-        item = r.copy()
-        item["rerank_score"] = round(cos_sim, 6)
-        item["rerank_norm"] = normalize_soft(cos_sim)
-
-        reranked.append(item)
-
-    # Sort by semantic similarity descending
-    reranked = sorted(reranked, key=lambda x: x["rerank_score"], reverse=True)
-    return reranked
+    return [
+        {
+            "rank": r.rank,
+            "raw_score": r.scores["vector"],
+            "score": normalize_soft(r.scores["vector"]),
+            "rerank_score": round(r.scores["vector"], 6),
+            "rerank_norm": normalize_soft(r.scores["vector"]),
+            "doc_id": r.doc_id,
+            "chunk_id": r.chunk_id,
+            "filename": r.metadata.get("filename"),
+            "text": r.text,
+        }
+        for r in get_service().search(query, top_k=k, use_rerank=False)
+    ]
 
 
 # -------------------------
@@ -146,8 +91,7 @@ def retrieve(
 ):
     """
     Full high-level retriever:
-    - FAISS vector search
-    - Semantic re-ranking
+    - FAISS vector search over chunks
     - Metadata filtering
     - API-style structured response
     """
@@ -157,7 +101,6 @@ def retrieve(
 
     try:
         results = search_query(query, k)
-        results = rerank_results(query, results)
 
         results = apply_filters(
             results,

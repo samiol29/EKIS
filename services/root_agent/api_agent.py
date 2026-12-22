@@ -3,10 +3,16 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from services.root_agent.root_agent import RootAgent
 from services.root_agent.schemas import UserMessage
+from services.retrieval.pipeline import get_service
 
 app = FastAPI(title="EKIS Root Agent API")
 
 _root_agent = RootAgent()
+
+
+@app.on_event("startup")
+def check_index():
+    get_service().load()  # refuse to start if the index and documents differ
 
 class AgentQuery(BaseModel):
     session_id: str

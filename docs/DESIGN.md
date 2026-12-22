@@ -1,6 +1,6 @@
 # EKIS v2 design
 
-Status: proposal. No v2 code has been written. The original code is tagged `v1-original`.
+Status: built on branch `ekis-v2` (stages 2 to 7). Search quality is not measured. The original code is tagged `v1-original`. Sections 2 and 12 describe v1 as it was.
 
 ## 1. Goal
 
@@ -141,8 +141,11 @@ Changed documents are re-chunked, both indexes are rebuilt from the stored chunk
 | `EKIS_GUARD` | on | Safety check before retrieval, only when an LLM is configured |
 | `EKIS_HYDE_PASSAGES` | 1 | Passages per query |
 | `EKIS_HYDE_TEMPERATURE` | 0 | Must be above 0 for more than one passage |
-| `EKIS_LLM_MODEL` | chosen in Stage 5 | Model for HyDE, rewriting and answers |
-| `EKIS_LLM_TIMEOUT_S` | 10 | Then fall back |
+| `EKIS_LLM` | on | `off` never calls an LLM, even with a key |
+| `EKIS_LLM_MODEL` | `gemini-3.5-flash-lite` | Model for HyDE, rewriting and answers. Has a free tier and no announced shutdown date (December 2026) |
+| `EKIS_LLM_TIMEOUT_S` | 10 | Then fall back. Answers allow four times this for the whole pipeline |
+| `EKIS_LLM_CACHE` | on | HyDE and rewrite replies, on disk |
+| `EKIS_ANSWER_CHUNKS` | 5 | Passages given to the writer |
 | `EKIS_CHUNKER` | semantic | `semantic` or `fixed` |
 | `EKIS_CHUNK_MAX_TOKENS` | 320 | Cannot exceed the model limit |
 | `EKIS_CHUNK_OVERLAP_TOKENS` | 50 | Repeated between neighbouring chunks |
@@ -185,7 +188,7 @@ Consequences:
 - v2 uses no `sub_agents`. No `LlmAgent` can delegate to the EKIS workflow as a sub-agent; the API calls it through a runner.
 - A plain `LlmAgent` node sees only the previous node's output, not the conversation, so `retrieve` must pass everything the writer needs.
 - A function node's result arrives in `event.output`, not `event.content`, so the caller must read both. The notebook's run loop reads only content.
-- Not tested: a real model honouring the claim schema.
+- With `gemini-3.5-flash-lite` the writer returned the claim format on each successful call. Answers do not use the LLM cache.
 
 ## 8. Design choices
 
@@ -247,7 +250,7 @@ Suggested, not done:
 - Remove the one-off repair scripts in the repo root once Stage 3 replaces them.
 - Add `.gitattributes` to settle the line-ending differences in the working tree.
 
-`.env` sets `GEMINI_MODEL=gemini-2.5-flash`, which was [deprecated on December 1, 2026](https://ai.google.dev/gemini-api/docs/deprecations). Stage 5 chooses the model.
+v2 reads only `GEMINI_API_KEY` or `GOOGLE_API_KEY` from `.env`. It ignores `GEMINI_MODEL`, and never uses Vertex AI.
 
 ## 12. README claims
 

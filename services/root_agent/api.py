@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from services.root_agent.root_agent import RootAgent
 from services.root_agent.schemas import AgentResponse
 from services.root_agent.subagents.document_agent import DocumentAgent
+from services.retrieval.pipeline import get_service
 
 UPLOAD_DIR = os.path.join(os.getcwd(), "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
@@ -15,6 +16,11 @@ app = FastAPI(title="EKIS Root Agent API")
 
 root_agent = RootAgent()
 doc_agent = DocumentAgent()
+
+
+@app.on_event("startup")
+def check_index():
+    get_service().load()  # refuse to start if the index and documents differ
 
 class QueryRequest(BaseModel):
     user_id: str
@@ -31,7 +37,8 @@ async def upload_file(file: UploadFile = File(...),
                       user_id: str = "u1", 
                       session_id: str = "s1"):
 
-    filename = file.filename
+    # Only the final name, so an uploaded filename cannot write outside uploads/.
+    filename = os.path.basename(file.filename)
     dst_path = os.path.join(UPLOAD_DIR, filename)
 
     # Save file
@@ -53,16 +60,11 @@ async def upload_file(file: UploadFile = File(...),
 # -------------------------
 @app.get("/index_status")
 def index_status():
-    from services.storage.faiss_index import FAISSIndex
-    from services.storage.document_store import DocumentStore
-
-    idx = FAISSIndex()
-    store = DocumentStore()
-
+    status = get_service().status()
     return {
-        "faiss_vectors": idx.index.ntotal,
-        "id_map_length": len(idx.id_map),
-        "document_count": len(store.documents)
+        "faiss_vectors": status["vectors"],
+        "id_map_length": status["chunks"],
+        "document_count": status["documents"]
     }
 
 @app.get("/health")

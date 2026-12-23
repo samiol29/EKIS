@@ -3,8 +3,8 @@ import os
 from typing import List, Dict, Any, Optional
 import logging
 
-# Local FAISSIndex & DocumentStore (existing code)
-from services.storage.faiss_index import FAISSIndex
+# Shared search pipeline and document store
+from services.retrieval.pipeline import get_service
 from services.storage.document_store import DocumentStore
 
 # HTTP client: prefer requests (stable). If not present, try httpx.
@@ -26,13 +26,12 @@ class SearchAgent:
     Semantic search agent.
     Priority:
       1) Call local retriever HTTP API (if enabled)
-      2) Fallback: use FAISSIndex directly
+      2) Fallback: run the same pipeline in this process
     """
     def __init__(self, api_url: str = "http://127.0.0.1:8000/v1/search"):
         self.api_url = os.getenv("RETRIEVER_API_URL", api_url)
         # By default prefer the retriever API; controlled by env var USE_RETRIEVER_API
         self.use_api = os.getenv("USE_RETRIEVER_API", "true").lower() in ("1", "true", "yes")
-        self.index = FAISSIndex()
         self.store = DocumentStore()
 
     def _map_api_result(self, r: Dict[str, Any]) -> Dict[str, Any]:
@@ -57,45 +56,11 @@ class SearchAgent:
 
         return {
             "document_id": doc_id,
+            "chunk_id": r.get("chunk_id"),
             "filename": filename,
             "score": score,
             "excerpt": excerpt
         }
-
-    def _enrich_results_from_index_hits(self, hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        enriched = []
-        for r in hits:
-            # support both formats: faiss-style dicts or API-style results
-            doc_id = r.get("document_id") or r.get("id") or r.get("doc_id")
-            score = r.get("distance") or r.get("score") or None
-
-            # try to get excerpt from the API response first
-            excerpt = r.get("excerpt") or r.get("text") or None
-
-            # try to fetch document from local store as fallback / enrichment
-            doc = None
-            try:
-                doc = self.store.get_document(doc_id) if doc_id else None
-            except Exception:
-                doc = None
-
-            filename = None
-            if doc:
-                # doc might be a dict that contains 'text' and/or 'filename'
-                doc_text = doc.get("text") or doc.get("content") or ""
-                if not excerpt and doc_text:
-                    excerpt = doc_text[:500]
-                filename = doc.get("filename") or doc.get("id") or None
-
-            excerpt = excerpt or ""
-
-            enriched.append({
-                "document_id": doc_id,
-                "filename": filename,
-                "score": score,
-                "excerpt": excerpt
-            })
-        return enriched
 
     def _derive_base_url(self) -> str:
         """
@@ -184,21 +149,14 @@ class SearchAgent:
             except Exception as e:
                 logger.exception("retriever API failed (%s). Falling back to local FAISSIndex.", e)
 
-        # 2) Fallback: local FAISSIndex search
+        # 2) Fallback: the same pipeline, in this process
         try:
-            hits = self.index.search(query, k=k)  # expects list of dicts e.g. {'document_id':..., 'distance':...}
-            enriched = self._enrich_results_from_index_hits(hits)
-            # ensure fallback: if excerpts missing, try DocumentStore
-            for r in enriched:
-                if (not r.get("excerpt")) and r.get("document_id"):
-                    try:
-                        doc = self.store.get_document(r["document_id"])
-                        if doc:
-                            r["excerpt"] = (doc.get("text") or "")[:500]
-                            r["filename"] = r.get("filename") or doc.get("filename") or doc.get("id")
-                    except Exception:
-                        logger.debug("DocumentStore fallback failed for %s", r.get("document_id"), exc_info=True)
+            enriched = [
+                {"document_id": r.doc_id, "chunk_id": r.chunk_id, "filename": r.metadata.get("filename"),
+                 "score": r.score, "excerpt": r.text[:500]}
+                for r in get_service().search(query, top_k=k)
+            ]
             return {"query": query, "results": enriched}
         except Exception as e:
-            logger.exception("Local FAISSIndex search failed: %s", e)
+            logger.exception("Local search failed: %s", e)
             return {"query": query, "results": []}

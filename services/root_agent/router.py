@@ -3,11 +3,21 @@ from services.root_agent.subagents.document_agent import DocumentAgent
 from services.root_agent.subagents.search_agent import SearchAgent
 from services.root_agent.subagents.writer_agent import WriterAgent
 from services.product_catalog_agent.agent import ProductCatalogAgent
+from services.retrieval.agents import get_answerer
+from services.retrieval.answer import as_text
 
 doc_agent = DocumentAgent()
 search_agent = SearchAgent()
 writer_agent = WriterAgent()
 product_agent = ProductCatalogAgent()
+
+def _cited(result: dict) -> dict:
+    """The v1 result fields, plus the claims and citations."""
+    found = [{"document_id": p["doc_id"], "chunk_id": p["chunk_id"], "filename": p["filename"],
+              "score": p["score"], "excerpt": p["excerpt"]} for p in result["passages"]]
+    return {"query": result["query"], "search_results": found, "filtered_results_count": len(found),
+            "answer": as_text(result),
+            **{k: result[k] for k in ("response_type", "claims", "citations", "rejected_citations", "note")}}
 
 def route_intent(intent: str, entities: dict, user_id: str, raw_text: str):
     """
@@ -21,6 +31,9 @@ def route_intent(intent: str, entities: dict, user_id: str, raw_text: str):
     if intent == "semantic_query":
         # take query from entities (NLU provides)
         query = entities.get("query") or raw_text
+        answerer = get_answerer()
+        if answerer.available:  # guard, retrieval, writer and citation check
+            return _cited(answerer.answer(query))
         search_out = search_agent.answer_query(query)
 
         # FILTER: prefer real excerpts; remove placeholder / empty excerpts

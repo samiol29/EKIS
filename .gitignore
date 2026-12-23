@@ -28,3 +28,6 @@ storage/retriever_debug/
 venv/
 __pycache__/
 *.pyc
+.venv/
+storage/index*/
+storage/llm_cache/

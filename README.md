@@ -35,7 +35,6 @@ Python 3.12. Tested on macOS (Apple M5) only. The two local models download from
 ```bash
 git clone https://github.com/samiol29/ekis-capstone.git
 cd ekis-capstone
-git checkout ekis-v2
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.lock.txt
